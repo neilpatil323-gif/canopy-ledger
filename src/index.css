@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Fraunces Variable", ui-serif, Georgia, serif;
+  --shadow-card: 0 1px 2px rgb(28 25 23 / 0.05), 0 4px 14px -6px rgb(28 25 23 / 0.10);
+}
+:root {
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+.num { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+body { margin: 0; overflow-x: hidden; }
+:focus-visible { outline: 2px solid #0f6b3a; outline-offset: 2px; }
+.leaflet-container :focus-visible { outline-offset: 0; }
+
+.leaflet-container { font: inherit; background: #e9ece4; cursor: crosshair; }
+.leaflet-container.schematic {
+  background-color: #e9ece4;
+  background-image: linear-gradient(#dde2d6 1px, transparent 1px), linear-gradient(90deg, #dde2d6 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.tree-pin {
+  width: 26px; height: 26px; border-radius: 9999px;
+  background: #1e5631; color: #fff; font-size: 11px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center;
+  border: 2px solid #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  cursor: grab; transition: transform 120ms ease-out;
+}
+.tree-pin:hover { transform: scale(1.08); }
+.tree-pin.is-selected { background: #0f3a1f; outline: 2px solid #f2a600; outline-offset: 1px; }
+.vertex-pin { width: 14px; height: 14px; border-radius: 3px; background: #fff; border: 2px solid #f47230; cursor: move; }
+
+@media (prefers-reduced-motion: reduce) { .tree-pin { transition: none; } }
