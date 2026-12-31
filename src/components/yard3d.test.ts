@@ -21,4 +21,18 @@ describe('driveways', () => {
     expect(buildYards([{ garage }], road, -0.18, p => p.y < -4 && p.y > -5).mesh).toBeNull()
     expect(buildYards([{ garage }], () => 50, -0.18, () => false).mesh).toBeNull()
   })
+
+  it('goes past a tree as a narrower drive instead of leaving the garage without one', () => {
+    for (const at of [-2.3, 0, 2.3]) {
+      const tree = (p: { x: number; y: number }) => Math.abs(p.x - at) < 0.7 && Math.abs(p.y + 6) < 0.7
+      const y = buildYards([{ garage, door: { x: 7, y: 0, nx: 0, ny: -1, w: 1 } }], road, -0.18, tree)
+      expect(y.mesh).not.toBeNull()
+      const pos = y.mesh!.geometry.getAttribute('position'), pts = Array.from({ length: pos.count }, (_, k) => ({ x: pos.getX(k), y: -pos.getZ(k) }))
+      const low = pts.filter(p => p.y < -5.3 && p.y > -6.7)
+      expect(low.length).toBeGreaterThan(0)
+      expect(Math.max(...low.map(p => p.x)) < at - 0.65 || Math.min(...low.map(p => p.x)) > at + 0.65).toBe(true) // clear of the trunk
+      expect(Math.max(...low.map(p => p.x)) - Math.min(...low.map(p => p.x))).toBeGreaterThan(2.4)
+      expect(y.dip({ x: (low[0].x + low[1].x) / 2, y: -10 })).toBe(1)
+    }
+  })
 })

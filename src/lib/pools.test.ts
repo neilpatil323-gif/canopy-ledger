@@ -16,7 +16,7 @@ function fake(): { m: Mosaic; roof: { x: number; y: number }[] } {
     data.set([c[0], c[1], c[2], 255], i)
   }
   const canvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data }) }) } as unknown as HTMLCanvasElement
-  const m: Mosaic = { canvas, tl: { x: -50, y: 50 }, br: { x: 50, y: -50 }, mpp, toXY: (px, py) => ({ x: toX(px), y: toY(py) }), toPx: p => ({ x: (p.x + 50) / mpp, y: (50 - p.y) / mpp }) }
+  const m: Mosaic = { canvas, tl: { x: -50, y: 50 }, br: { x: 50, y: -50 }, mpp, missing: 0, gaps: [], toXY: (px, py) => ({ x: toX(px), y: toY(py) }), toPx: p => ({ x: (p.x + 50) / mpp, y: (50 - p.y) / mpp }) }
   return { m, roof: [{ x: -20, y: -6 }, { x: -4, y: -6 }, { x: -4, y: 6 }, { x: -20, y: 6 }] }
 }
 

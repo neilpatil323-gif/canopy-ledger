@@ -14,23 +14,47 @@ type Scan = (typeof FILES)[number]
 const MEAN: Record<Scan, string> = { tarmac: 'vec3(0.0595, 0.0618, 0.0621)', asphalt: 'vec3(0.112, 0.110, 0.098)', grass: 'vec3(0.127, 0.161, 0.034)', roof: 'vec3(0.165, 0.160, 0.142)', bark: 'vec3(0.128, 0.105, 0.063)' }
 
 const flat = (r: number, g: number, b: number) => { const t = new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1); t.needsUpdate = true; return t }
-const scans = {} as Record<Scan, { color: { value: THREE.Texture }; relief: { value: THREE.Texture } }>
-/** 0 until every scan has arrived, then 1: surfaces keep their plain look while loading, or for good if loading fails. */
-const ready = { value: 0 }
-for (const n of FILES) scans[n] = { color: { value: flat(90, 90, 90) }, relief: { value: flat(128, 128, 128) } }
+const PLAIN = { color: flat(90, 90, 90), relief: flat(128, 128, 128) }
+/** `on`: 0 until the scan is on the graphics card, then 1. Surfaces keep their plain look meanwhile, or for good if loading fails. */
+const scans = {} as Record<Scan, { color: { value: THREE.Texture }; relief: { value: THREE.Texture }; on: { value: number } }>
+for (const n of FILES) scans[n] = { color: { value: PLAIN.color }, relief: { value: PLAIN.relief }, on: { value: 0 } }
+/** Bark and cracks only show up close, so these wait until the camera comes near (`needScan`). */
+const LATER: Scan[] = ['bark', 'asphalt']
 
-let asked = false
-function loadScans() {
-  if (asked || typeof document === 'undefined') return
-  asked = true
+const KINDS = ['color', 'relief'] as const
+type Loaded = { n: Scan; k: (typeof KINDS)[number]; t: THREE.Texture }
+const asked = new Set<Scan>()
+const loaded: Loaded[] = []
+/** loaded, but not yet on the graphics card */
+let waiting: Loaded[] = []
+export function needScan(n: Scan) {
+  if (asked.has(n) || typeof document === 'undefined') return
+  asked.add(n)
   const loader = new THREE.TextureLoader(), base = import.meta.env.BASE_URL
-  Promise.all(FILES.flatMap(n => (['color', 'relief'] as const).map(async k => {
+  Promise.all(KINDS.map(async k => {
     const t = await loader.loadAsync(`${base}textures/${n}_${k}.webp`)
     t.wrapS = t.wrapT = THREE.RepeatWrapping
     t.anisotropy = 8
     if (k === 'color') t.colorSpace = THREE.SRGBColorSpace
-    scans[n][k].value = t
-  }))).then(() => { ready.value = 1 }).catch(() => { /* the plain colours stay */ })
+    await (t.image as HTMLImageElement).decode?.().catch(() => { /* decoded on upload instead */ })
+    return { n, k, t }
+  })).then(pair => { loaded.push(...pair); waiting.push(...pair) }).catch(() => { /* the plain colours stay */ })
+}
+/** Puts one waiting picture on the graphics card (call once per frame: all at once would be a hitch). True when a surface got its scan. */
+export function uploadScan(renderer: THREE.WebGLRenderer): boolean {
+  const s = waiting.shift()
+  if (!s) return false
+  renderer.initTexture(s.t)
+  scans[s.n][s.k].value = s.t
+  if (waiting.some(w => w.n === s.n)) return false
+  scans[s.n].on.value = 1
+  return true
+}
+export const scansWaiting = () => waiting.length > 0
+/** A new or restored graphics context holds no pictures yet: queue the loaded ones again. */
+export function restartScans() {
+  for (const n of FILES) { scans[n].color.value = PLAIN.color; scans[n].relief.value = PLAIN.relief; scans[n].on.value = 0 }
+  waiting = [...loaded]
 }
 
 type Shader = THREE.WebGLProgramParametersWithUniforms
@@ -45,8 +69,8 @@ export function patch<M extends THREE.Material>(m: M, key: string, f: (s: Shader
 
 /** Uniforms and helper functions the ground shaders need for one scan. */
 export function scanInputs(s: Shader, n: Scan) {
-  loadScans()
-  s.uniforms.scanColor = scans[n].color; s.uniforms.scanRelief = scans[n].relief; s.uniforms.scanReady = ready
+  if (!LATER.includes(n)) needScan(n)
+  s.uniforms.scanColor = scans[n].color; s.uniforms.scanRelief = scans[n].relief; s.uniforms.scanReady = scans[n].on
 }
 export const SCAN_GLSL = `
 uniform sampler2D scanColor; uniform sampler2D scanRelief; uniform float scanReady;
@@ -71,9 +95,12 @@ export const GRASS_GLSL = `{
   diffuseColor.rgb *= mix(vec3(1.0), gc * (1.0 + 0.5 * dot(gn, sunDir.xz)), 0.5 * gf) * mix(1.0, 0.93 + 0.13 * patchy, scanReady);
 }`
 
-/** Second scan for the road: the unbroken asphalt between the cracked stretches. */
-export function tarmacInputs(s: Shader) { s.uniforms.baseColor = scans.tarmac.color; s.uniforms.baseRelief = scans.tarmac.relief }
-export const TARMAC_GLSL = 'uniform sampler2D baseColor; uniform sampler2D baseRelief;\n'
+/** Second scan for the road: the unbroken asphalt between the cracked stretches. The road is ready with this one; cracks follow when theirs is. */
+export function tarmacInputs(s: Shader) {
+  needScan('tarmac')
+  s.uniforms.baseColor = scans.tarmac.color; s.uniforms.baseRelief = scans.tarmac.relief; s.uniforms.scanReady = scans.tarmac.on; s.uniforms.crackReady = scans.asphalt.on
+}
+export const TARMAC_GLSL = 'uniform sampler2D baseColor; uniform sampler2D baseRelief; uniform float crackReady;\n'
 
 /** Asphalt with parallax occlusion mapping: the view ray is walked into the scan's height, so grain and cracks have depth. */
 export const asphaltGlsl = (roadY: number) => `{
@@ -81,7 +108,7 @@ export const asphaltGlsl = (roadY: number) => `{
   float ad = length(toEye), near = scanReady * (1.0 - smoothstep(18.0, 45.0, ad));
   mat2 turn = mat2(0.79, 0.61, -0.61, 0.79); // so cracks do not run square to the scene
   vec2 uv = turn * gp / 3.6;
-  float cracked = 0.8 * smoothstep(0.7, 0.86, scNoise(gp * 0.06 + 11.0)) * (1.0 - smoothstep(14.0, 32.0, ad)); // most of the road is whole, some stretches are cracked
+  float cracked = 0.8 * crackReady * smoothstep(0.7, 0.86, scNoise(gp * 0.06 + 11.0)) * (1.0 - smoothstep(14.0, 32.0, ad)); // most of the road is whole, some stretches are cracked
   Tiles at = scTiles(uv, scNoise(gp * 0.07));
   if (near > 0.0) {
     vec3 v = toEye / ad;
@@ -181,19 +208,26 @@ export const reflective = <M extends THREE.Material>(m: M, kind: 'window' | 'wat
 
 /**
  * Keeps the mirror picture up to date. A new picture is drawn one cube side per frame into a spare target and swapped in
- * when all six are done, so it never causes a hitch and never reads the picture it is drawing.
+ * when all six are done, so it never causes a hitch and never reads the picture it is drawing. It waits until the scene has
+ * been left alone for a moment, so dragging a slider does not draw everything again and again.
  */
+const SETTLE_MS = 300
 export class Mirror {
   private targets = [0, 1].map(() => new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }))
   private cam = new THREE.CubeCamera(0.4, 900, this.targets[0])
-  private draw = 0; private face = 0; private dirty = true
+  private draw = 0; private face = 0; private due = 0
   constructor() { mirror.cube.value = this.targets[1].texture; mirror.on.value = 0 }
-  /** the scene changed: take a new picture (finishing the one in progress first) */
-  invalidate() { this.dirty = true }
-  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D[]) {
+  /** the scene changed: take a new picture soon (one in progress is dropped) */
+  invalidate() { this.due = performance.now() + SETTLE_MS; this.face = 0 }
+  /** the graphics card lost its pictures */
+  reset() { mirror.on.value = 0; this.invalidate() }
+  /** any picture for the shaders to be compiled against */
+  get target() { return this.targets[this.draw] }
+  /** True when a new picture was swapped in, so the view needs drawing. */
+  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D[]): boolean {
     if (this.face === 0) {
-      if (!this.dirty) return
-      this.dirty = false
+      if (performance.now() < this.due) return false
+      this.due = Infinity
       this.cam.position.copy(at)
       if (this.cam.coordinateSystem !== renderer.coordinateSystem) { this.cam.coordinateSystem = renderer.coordinateSystem; this.cam.updateCoordinateSystem() }
       this.cam.updateMatrixWorld(true)
@@ -204,10 +238,11 @@ export class Mirror {
     renderer.render(scene, this.cam.children[this.face] as THREE.PerspectiveCamera)
     renderer.setRenderTarget(null)
     hide.forEach((o, i) => { o.visible = was[i] })
-    if (++this.face < 6) return
+    if (++this.face < 6) return false
     this.face = 0
     mirror.cube.value = this.targets[this.draw].texture; mirror.on.value = 1
     this.draw = 1 - this.draw
+    return true
   }
   dispose() { this.targets.forEach(t => t.dispose()); mirror.on.value = 0 }
 }

@@ -5,6 +5,7 @@
 // then split touching crowns with a distance transform (one tree per local maximum of the canopy "thickness").
 // Crown width is measured from the image; HEIGHT IS NOT MEASURED, it is estimated from crown width.
 import { pointInPolygon, type XY } from './geo'
+import type { Mosaic, PxBox } from './imagery'
 
 export type Raster = { data: Uint8ClampedArray; width: number; height: number }
 export type DetectedTree = { id: string; x: number; y: number; crownM: number; heightM: number }
@@ -18,6 +19,8 @@ export type DetectOptions = {
   toPx: (p: XY) => { x: number; y: number }
   /** polygons (local metres) whose pixels are never trees, e.g. building footprints */
   exclude?: XY[][]
+  /** parts of the picture that did not load: no tree is looked for there, nor one that is cut off by the edge */
+  gaps?: PxBox[]
   /** keep only trees within this many metres of the local origin */
   radiusM?: number
   /** the radiusM circle is centred here (the chosen house); the local origin when absent */
@@ -137,6 +140,7 @@ export function canopyMask(img: Raster, o: DetectOptions): Uint8Array {
     const y0 = Math.max(0, Math.floor(Math.min(...px.map(p => p.y)))), y1 = Math.min(h - 1, Math.ceil(Math.max(...px.map(p => p.y))))
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (pointInPolygon({ x: x + 0.5, y: y + 0.5 }, px)) mask[y * w + x] = 0
   }
+  for (const g of o.gaps ?? []) for (let y = g.y0; y < g.y1; y++) mask.fill(0, y * w + g.x0, y * w + g.x1)
   // Crowns are solid areas; fences, curbs and car edges are thin. Keep a pixel only if most of its ~2 m neighbourhood is canopy.
   const dense = densityFilter(mask, w, h, Math.max(2, Math.round(1.0 / o.mpp)), 0.55)
   return morph(morph(dense, w, h, true), w, h, false) // open: drops remaining specks
@@ -170,6 +174,14 @@ export function onAsphalt(p: XY, roads?: { points: XY[]; widthM: number }[]): { 
     if (dist < half - 0.5 && (!hit || half - dist > hit.half - hit.dist)) hit = { dist, half, near }
   }
   return hit
+}
+
+/** What to look for in a photo, as plain data (it is sent to the photo worker). */
+export type TreeJob = Pick<DetectOptions, 'exclude' | 'radiusM' | 'roads' | 'center'>
+export function findTrees(m: Mosaic, j: TreeJob): DetectedTree[] {
+  const { width, height } = m.canvas
+  const { data } = m.canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, width, height)
+  return detectTrees({ data, width, height }, { ...j, mpp: m.mpp, toXY: m.toXY, toPx: m.toPx, gaps: m.gaps })
 }
 
 const TEXTURE_MIN = 7
@@ -212,6 +224,7 @@ export function detectTrees(img: Raster, o: DetectOptions): DetectedTree[] {
   for (const k of kept) {
     // solidity: a real crown fills (almost) the whole disc around its centre; shaded strips and hedges do not
     const rr = Math.max(2, k.r * 1.15)
+    if (o.gaps?.some(g => k.x + rr >= g.x0 - 1 && k.x - rr <= g.x1 && k.y + rr >= g.y0 - 1 && k.y - rr <= g.y1)) continue
     let inside = 0, filled = 0, green = 0, tex = 0, lumSum = 0
     for (let y = Math.max(0, Math.floor(k.y - rr)); y <= Math.min(h - 1, Math.ceil(k.y + rr)); y++) {
       for (let x = Math.max(0, Math.floor(k.x - rr)); x <= Math.min(w - 1, Math.ceil(k.x + rr)); x++) {

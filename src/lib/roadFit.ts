@@ -6,7 +6,7 @@
 // connected ways with the same name move together (so a street never breaks into pieces that slide apart), and a street
 // whose pieces disagree is left where it was mapped.
 import type { Road } from './api'
-import type { Mosaic } from './imagery'
+import { inGap, touchesGap, type Mosaic } from './imagery'
 import type { XY } from './geo'
 
 /** Grey, un-green pixel in a plausible asphalt brightness range (shadowed asphalt included). */
@@ -15,7 +15,7 @@ export function isAsphalt(r: number, g: number, b: number): boolean {
   return mx - mn <= 32 && lum >= 45 && lum <= 190 && g <= Math.max(r, b) + 4
 }
 
-const done = new WeakSet<Road>()
+export const fittedRoads = new WeakSet<Road>()
 const STEP = 4 // metres between profile samples along a road
 const HALF = 24 // profile reaches this far either side of the line
 const DS = 0.5 // profile resolution, metres
@@ -52,15 +52,15 @@ export function decide(votes: { c: number; w: number; n: number; spread?: number
 export function fitRoads(m: Mosaic, roads: Road[]): { fitted: number; roads: number } {
   const W = m.canvas.width, H = m.canvas.height
   const px = m.canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, W, H).data
-  const at = (p: XY): number => { // 1 asphalt, 0 not, -1 outside the photo
+  const at = (p: XY): number => { // 1 asphalt, 0 not, -1 outside the photo or where it did not load
     const q = m.toPx(p), x = Math.round(q.x), y = Math.round(q.y)
-    if (x < 0 || y < 0 || x >= W || y >= H) return -1
+    if (x < 0 || y < 0 || x >= W || y >= H || inGap(m.gaps, x, y)) return -1
     const i = (y * W + x) * 4
     return isAsphalt(px[i], px[i + 1], px[i + 2]) ? 1 : 0
   }
   const K = Math.round((2 * HALF) / DS) + 1 // profile length
-  const todo = roads.filter(r => !done.has(r) && r.widthM >= 7 && r.points.length >= 2)
-  for (const r of todo) done.add(r)
+  const todo = roads.filter(r => !fittedRoads.has(r) && r.widthM >= 7 && r.points.length >= 2)
+  for (const r of todo) fittedRoads.add(r)
 
   const fits = new Map<Road, Fit>()
   for (const road of todo) {
@@ -133,6 +133,8 @@ export function fitRoads(m: Mosaic, roads: Road[]): { fitted: number; roads: num
   for (const members of groups.values()) {
     const votes = members.flatMap(r => { const f = fits.get(r); return f ? [{ c: f.c, w: f.w, n: f.n, spread: f.spread }] : [] })
     const d = decide(votes, Math.max(...members.map(r => r.widthM)))
+    // a street that could not be read because part of the photo is missing gets another try, all its pieces together
+    if (!d?.trusted && members.some(r => touchesGap(m, r.points, HALF))) { for (const r of members) fittedRoads.delete(r); continue }
     if (!d) continue
     for (const road of members) {
       const pts = road.points, w0 = road.widthM

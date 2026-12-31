@@ -41,10 +41,10 @@ export const SPECIES: Species[] = [
   {
     id: 'live-oak', name: 'Live oak', latin: 'Quercus virginiana', leaf: 'evergreen', native: true,
     matureHeightM: 15.2, matureCanopyM: 24, height30Frac: 0.7, canopy30Frac: 0.6,
-    lifespanYears: 200, water: 'moderate', growthLabel: 'Rapid (up to ~2.5 ft/yr when young)',
+    lifespanYears: 200, water: 'moderate', growthLabel: 'Rapid (up to 2.5 ft a year)',
     purchaseUSD: 165, maintenanceFactor: 1.2, interceptionFrac: 0.22,
-    notes: 'Broad evergreen shade. Needs lots of room; can develop surface roots. Oak wilt risk: avoid pruning Feb–June.',
-    verified: ['mature height (50 ft, Texas A&M Forest Service)', 'leaf', 'growth rate', 'water', 'oak wilt / room notes'],
+    notes: 'Wide shade that stays green all year. Needs lots of room; can develop surface roots. Oak wilt risk: avoid pruning Feb–June.',
+    verified: ['full height (50 ft, Texas A&M Forest Service)', 'green all year', 'rapid growth', 'moderate water', 'oak wilt risk and need for room', 'price (one San Antonio nursery)'],
     sources: [TFS_LIVE_OAK, TFS_DB_LIVE_OAK, UF_LIVE_OAK],
   },
   {
@@ -52,7 +52,7 @@ export const SPECIES: Species[] = [
     matureHeightM: 15, matureCanopyM: 12, height30Frac: 0.7, canopy30Frac: 0.65,
     lifespanYears: 100, water: 'low', growthLabel: 'Moderate (assumption)',
     purchaseUSD: 170, maintenanceFactor: 1.0, interceptionFrac: 0.15,
-    notes: 'Drought-tolerant Texas native, upright oval crown. Leaf-off in winter lets sun through.',
+    notes: 'Drought-tolerant Texas native, upright oval crown. Bare in winter, which lets the sun through.',
     verified: [], sources: [],
   },
   {
@@ -77,7 +77,7 @@ export const SPECIES: Species[] = [
     lifespanYears: 100, water: 'low', growthLabel: 'Slow',
     purchaseUSD: 185, maintenanceFactor: 0.9, interceptionFrac: 0.14,
     notes: 'Small native oak for tight city yards. Very low water, resistant to oak wilt, and slow to reach shade size.',
-    verified: ['mature size (30 to 50 ft tall, 25 ft wide, City of Austin)', 'leaf', 'slow growth', 'water', 'oak wilt resistance'],
+    verified: ['full size (30 to 50 ft tall, 25 ft wide, City of Austin)', 'bare in winter', 'slow growth', 'low water', 'oak wilt resistance'],
     sources: [AUSTIN_LACEY_OAK],
   },
   {

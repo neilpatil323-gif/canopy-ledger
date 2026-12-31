@@ -18,6 +18,7 @@ function fakeMosaic(roof: { x0: number; y0: number; x1: number; y1: number }, sh
   const canvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data }) }) } as unknown as HTMLCanvasElement
   return {
     canvas, tl: { x: -50, y: 50 }, br: { x: 50, y: -50 }, mpp,
+    missing: 0, gaps: [],
     toXY: (px, py) => ({ x: toX(px), y: toY(py) }),
     toPx: p => ({ x: (p.x + 50) / mpp, y: (50 - p.y) / mpp }),
   }

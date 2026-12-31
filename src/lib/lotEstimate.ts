@@ -63,6 +63,11 @@ function distToPoly(p: XY, poly: XY[]): number {
   return d
 }
 
+type Box = { x0: number; y0: number; x1: number; y1: number }
+const boxOf = (pts: XY[]): Box => { const xs = pts.map(p => p.x), ys = pts.map(p => p.y); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) } }
+/** Surely farther than `d` from everything in the box (a quick way out before the exact distance; the margin covers rounding). */
+const beyond = (p: XY, b: Box, d: number) => p.x < b.x0 - d - 1e-6 || p.x > b.x1 + d + 1e-6 || p.y < b.y0 - d - 1e-6 || p.y > b.y1 + d + 1e-6
+
 /** Oriented bounding rectangle of a convex polygon along the given axis direction. */
 function rectAlong(poly: XY[], ux: number, uy: number): { rect: XY[]; w: number; d: number } {
   let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity
@@ -127,7 +132,9 @@ function estimateLotWithin(house: XY[], others: XY[][], roads: LotRoad[], maxRea
   const gaps = nb.map(p => Math.hypot(centroid(p).x - hc.x, centroid(p).y - hc.y)).filter(d => d > 3).sort((a, b) => a - b)
   const lotReach = gaps.length >= 3 ? Math.max(Math.min(22, maxReach), Math.min(maxReach, gaps[Math.floor(gaps.length / 3)] * 1.1)) : maxReach
   const garages = others.filter(p => p.length >= 3 && ownGarage(p)) // the house's own detached garage and sheds are part of its lot
-  const rds = roads.filter(r => r.points.length >= 2)
+  const nbBox = nb.map(boxOf), garageBox = garages.map(boxOf)
+  const segs = roads.flatMap(r => r.points.slice(1).map((b, k) => ({ a: r.points[k], b, reach: r.widthM / 2 + VERGE_M, box: boxOf([r.points[k], b]) })))
+    .filter(s => s.box.x1 >= x0 - s.reach && s.box.x0 <= x1 + s.reach && s.box.y1 >= y0 - s.reach && s.box.y0 <= y1 + s.reach)
   const W = Math.ceil((x1 - x0) / CELL), H = Math.ceil((y1 - y0) / CELL)
   const own = new Uint8Array(W * H), dhs = new Float32Array(W * H)
   for (let j = 0; j < H; j++) {
@@ -136,16 +143,10 @@ function estimateLotWithin(house: XY[], others: XY[][], roads: LotRoad[], maxRea
       const dh = distToPoly(p, house)
       dhs[j * W + i] = dh
       if (dh > lotReach) continue
-      let blocked = false
-      for (const r of rds) {
-        const reach = r.widthM / 2 + VERGE_M
-        for (let k = 0; k + 1 < r.points.length && !blocked; k++) if (distToSeg(p, r.points[k], r.points[k + 1]) <= reach) blocked = true
-        if (blocked) break
-      }
-      if (blocked && dh > CLEAR_M) continue
-      if (garages.some(g => pointInPolygon(p, g) || distToPoly(p, g) < 1)) { own[j * W + i] = 1; continue }
+      if (dh > CLEAR_M && segs.some(s => !beyond(p, s.box, s.reach) && distToSeg(p, s.a, s.b) <= s.reach)) continue
+      if (garages.some((g, k) => !beyond(p, garageBox[k], 1) && distToPoly(p, g) < 1)) { own[j * W + i] = 1; continue }
       let mine = true
-      for (const q of nb) { if (distToPoly(p, q) < dh) { mine = false; break } }
+      for (let k = 0; k < nb.length; k++) { if (!beyond(p, nbBox[k], dh) && distToPoly(p, nb[k]) < dh) { mine = false; break } }
       if (mine) own[j * W + i] = 1
     }
   }

@@ -34,6 +34,12 @@ describe('road grid', () => {
     expect(fieldAt(f, 5, 5)).toBeLessThan(0)
   })
 
+  it('does not remember the median once its trees are gone', () => {
+    const lane = (y: number) => ({ points: [{ x: -100, y }, { x: 100, y }], widthM: 14 }), roads = [lane(-7), lane(7)]
+    expect(fieldAt(roadField(roads, [{ x: -20, y: 0 }, { x: 0, y: 0 }, { x: 20, y: 0 }]), 5, 0)).toBeGreaterThan(0)
+    expect(fieldAt(roadField(roads), 5, 0.8)).toBeLessThan(0)
+  })
+
   it('builds a curb for roads and none without them', () => {
     expect(buildStreets(roadField([main]), roadUniforms()).children.length).toBe(2)
     expect(buildStreets(roadField([]), roadUniforms()).children.length).toBe(1)

@@ -27,6 +27,17 @@ export function treeShadow(t: TreeShape, vec: XY, baseZ = 0): XY[] {
   return convexHull(pts)
 }
 
+/** Quick test before the full outline: false when the ground shadow's bounding box misses the given box. */
+export function shadowMayReach(t: TreeShape, vec: XY, x0: number, x1: number, y0: number, y1: number): boolean {
+  let l = t.x, r = t.x, b = t.y, u = t.y
+  for (let i = -3; i <= 3; i++) {
+    const phi = (i / 3) * (Math.PI / 2), ring = (t.canopyM / 2) * Math.cos(phi), z = 0.65 * t.heightM + 0.35 * t.heightM * Math.sin(phi)
+    const x = t.x + z * vec.x, y = t.y + z * vec.y
+    l = Math.min(l, x - ring); r = Math.max(r, x + ring); b = Math.min(b, y - ring); u = Math.max(u, y + ring)
+  }
+  return l <= x1 + 1e-6 && r >= x0 - 1e-6 && b <= y1 + 1e-6 && u >= y0 - 1e-6
+}
+
 /**
  * Fraction (0–1) of sample points shaded by at least one tree.
  * opacity scales each tree's shading (e.g. leaf-off deciduous trees pass most light).

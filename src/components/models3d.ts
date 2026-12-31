@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { XY } from '../lib/geo'
 import { reflective } from './surfaces'
 import { v3 } from './base3d'
+import { metresPerPixel, nameSize, nameSpot, overlaps, type Flat } from './view3d'
 
 // Everything the 3D view builds is reachable from here; houses and trees live in their own files.
 export * from './base3d'
@@ -10,21 +11,43 @@ export * from './tree3d'
 
 // ------------------------------------------------------------------ props
 
-/** Round numbered label that always faces the camera, matching the number in the "Your trees" list. */
+/** The page's own font. Text on a canvas does not wait for it: draw labels again once it has loaded. */
+export const LABEL_FONT = '700 56px "Inter Variable"'
+const BADGE_PX = 26 // like the numbers on the 2D map
+
+/** Round numbered label that always faces the camera, matching the number in the "Your trees" list. `fitBadge` gives it its size. */
 export function numberBadge(n: number, selected: boolean): THREE.Sprite {
   const cv = document.createElement('canvas')
-  cv.width = cv.height = 64
+  cv.width = cv.height = BADGE_PX * 4 // shrunk by a whole step, so it stays crisp
   const g = cv.getContext('2d')!
-  g.beginPath(); g.arc(32, 32, 30, 0, Math.PI * 2); g.fillStyle = selected ? '#f2a600' : '#ffffff'; g.fill()
-  g.beginPath(); g.arc(32, 32, 24.5, 0, Math.PI * 2); g.fillStyle = '#065f46'; g.fill()
-  g.fillStyle = '#ffffff'; g.font = '700 30px "Inter Variable", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
+  g.scale(cv.width / 64, cv.width / 64)
+  g.beginPath(); g.arc(32, 32, 31, 0, Math.PI * 2); g.fillStyle = selected ? '#f2a600' : '#ffffff'; g.fill()
+  g.beginPath(); g.arc(32, 32, 26, 0, Math.PI * 2); g.fillStyle = '#065f46'; g.fill()
+  g.fillStyle = '#ffffff'; g.font = `700 ${n > 99 ? 27 : 34}px "Inter Variable", system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'
   g.fillText(String(n), 32, 34)
   const tex = new THREE.CanvasTexture(cv)
   tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false, fog: false }))
   s.material.addEventListener('dispose', () => tex.dispose())
+  s.center.set(0.5, 0) // it stands on the treetop, however small the tree is on screen
   s.renderOrder = 10
   return s
+}
+const seen = new THREE.Vector3()
+/** The same size on screen from any distance. */
+export function fitBadge(s: THREE.Sprite, camera: THREE.PerspectiveCamera, heightPx: number) {
+  const depth = -seen.copy(s.position).applyMatrix4(camera.matrixWorldInverse).z
+  s.scale.setScalar(BADGE_PX * metresPerPixel(Math.max(depth, 0.5), camera.fov, heightPx))
+}
+
+/** A flat ring on the ground around (x, y); every point follows the ground, so a slope does not swallow half of it. */
+export function groundRing(x: number, y: number, inner: number, outer: number, hAt: HeightFn, lift: number, segments: number, material: THREE.Material): THREE.Mesh {
+  const geo = new THREE.RingGeometry(inner, outer, segments).rotateX(-Math.PI / 2), pos = geo.getAttribute('position'), y0 = hAt(x, y)
+  for (let i = 0; i < pos.count; i++) pos.setY(i, hAt(x + pos.getX(i), y - pos.getZ(i)) - y0)
+  const ring = new THREE.Mesh(geo, material)
+  ring.position.copy(v3(x, y, y0 + lift))
+  return ring
 }
 
 export type HeightFn = (x: number, y: number) => number
@@ -126,7 +149,7 @@ export function buildLaneLines(roads: { points: XY[]; widthM: number }[], median
   }
   const underName = (p: XY) => !!names?.children.some(o => { // keep the paint clear of the street names
     const a = o.userData.turn as number, dx = p.x - o.position.x, dy = p.y + o.position.z
-    return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) < (o.userData.w as number) / 2 + 2 && Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) < 2
+    return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) < (o.userData.gap as number) / 2 + 2 && Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) < 2.5
   })
   const inMedian = (p: XY) => medians.some(m => distToLine(p, m.pts) < m.w / 2 + 1)
 
@@ -250,10 +273,10 @@ export function buildAreas(areas: { kind: 'park' | 'water' | 'pool'; polygon: XY
   return g
 }
 
-/** Street names lying flat along the road (grey text with a white halo), like a navigation map: one per street, at the point nearest the property (the origin). At most `max` labels. */
-export function buildStreetLabels(roads: { points: XY[]; widthM: number; name?: string }[], y = 0.09, max = 14): THREE.Group {
+/** Street names lying flat along the road (dark text with a white halo), like a navigation map: one per street, near the property (the origin) where no tree covers it. At most `max` labels, nearest first. `fitStreetLabels` gives them their size. */
+export function buildStreetLabels(roads: { points: XY[]; widthM: number; name?: string }[], y = 0.12, trees: { x: number; y: number; crownM: number }[] = [], max = 14): THREE.Group {
   const g = new THREE.Group()
-  const best = new Map<string, { pts: XY[]; len: number; at: number; dist: number }>() // `at`: metres along the piece to its point nearest the property
+  const best = new Map<string, { pts: XY[]; widthM: number; len: number; at: number; dist: number }>() // `at`: metres along the piece to its point nearest the property
   for (const r of roads) {
     if (!r.name) continue
     let len = 0, at = 0, dist = Infinity
@@ -264,51 +287,61 @@ export function buildStreetLabels(roads: { points: XY[]; widthM: number; name?: 
       len += seg
     }
     const cur = best.get(r.name), roomy = len > 40
-    if (!cur || (roomy === cur.len > 40 ? (roomy ? dist < cur.dist : len > cur.len) : roomy)) best.set(r.name, { pts: r.points, len, at, dist })
+    if (!cur || (roomy === cur.len > 40 ? (roomy ? dist < cur.dist : len > cur.len) : roomy)) best.set(r.name, { pts: r.points, widthM: r.widthM, len, at, dist })
   }
-  const H = 2.8 // letter height in metres (readable from the default zoomed-out framing)
-  let count = 0
-  for (const [name, { pts, len, at }] of [...best.entries()].sort((a, b) => a[1].dist - b[1].dist)) {
-    if (count >= max) break
+  const EM = 56, H = 88, USUAL = 3 // canvas pixels per letter size and per line; letter size (m) in the opening view
+  const font = `${LABEL_FONT}, system-ui, sans-serif`
+  for (const [name, { pts, len, at, widthM }] of [...best.entries()].sort((a, b) => a[1].dist - b[1].dist)) {
+    if (g.children.length >= max) break
     const canvas = document.createElement('canvas')
-    canvas.height = 64
     const ctx = canvas.getContext('2d')!
-    ctx.font = '600 40px "Segoe UI", Arial, sans-serif'
-    const textW = ctx.measureText(name).width
-    canvas.width = Math.ceil(textW + 24)
-    ctx.font = '600 40px "Segoe UI", Arial, sans-serif'
+    ctx.font = font
+    const text = ctx.measureText(name).width
+    canvas.width = Math.ceil(text + 32); canvas.height = H
+    const w = canvas.width / EM // all sizes from here on are for letters of 1 m
+    if (len < w * 1.75 * 1.25) continue // street too short for its name
+    ctx.font = font
     ctx.textBaseline = 'middle'; ctx.textAlign = 'center'
-    ctx.lineJoin = 'round'; ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(255,255,255,0.95)'
-    ctx.strokeText(name, canvas.width / 2, 34)
-    ctx.fillStyle = '#7b818b'
-    ctx.fillText(name, canvas.width / 2, 34)
-    const w = H * (canvas.width / 64)
-    if (len < w * 1.25) continue // street too short for its name
-    // that point on the polyline (kept clear of its ends) and the local direction there
-    const along = Math.max(w * 0.6, Math.min(len - w * 0.6, at))
-    let acc = 0, mid = pts[0], dx = 1, dy = 0
-    for (let i = 1; i < pts.length; i++) {
-      const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-      if (acc + seg >= along) { const t = (along - acc) / (seg || 1); mid = { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t }; dx = pts[i].x - pts[i - 1].x; dy = pts[i].y - pts[i - 1].y; break }
-      acc += seg
-    }
-    if (dx < 0 || (Math.abs(dx) < 1e-6 && dy < 0)) { dx = -dx; dy = -dy } // text reads west-to-east (south-to-north on N-S streets)
+    ctx.lineJoin = 'round'; ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(255,255,255,0.95)'
+    ctx.strokeText(name, canvas.width / 2, H / 2 + 3)
+    ctx.fillStyle = '#374151'
+    ctx.fillText(name, canvas.width / 2, H / 2 + 3)
+    const spot = nameSpot(pts, widthM, at, (w * USUAL) / 2 + 2, trees)
     const tex = new THREE.CanvasTexture(canvas)
     tex.colorSpace = THREE.SRGBColorSpace
     tex.anisotropy = 8
     const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, H).rotateX(-Math.PI / 2),
+      new THREE.PlaneGeometry(w, H / EM).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4 }),
     )
-    mesh.position.copy(v3(mid.x, mid.y, y))
-    mesh.rotation.y = Math.atan2(dy, dx)
+    mesh.position.copy(v3(spot.at.x, spot.at.y, y))
+    mesh.rotation.y = spot.turn
     mesh.renderOrder = 2
-    mesh.userData.w = w
-    mesh.userData.turn = mesh.rotation.y // the view turns it round when seen from the other side
+    Object.assign(mesh.userData, { w, h: H / EM, turn: spot.turn, room: spot.room, gap: w * USUAL })
     g.add(mesh)
-    count++
   }
   return g
+}
+
+/** Sizes the street names for this camera so they can be read, the right way up. One that would be longer than its street, runs into a nearer one or is seen edge-on is left out. */
+export function fitStreetLabels(names: THREE.Group, camera: THREE.PerspectiveCamera, heightPx: number) {
+  const e = camera.matrixWorld.elements, taken: Flat[] = []
+  for (const o of names.children) {
+    const u = o.userData as { w: number; h: number; turn: number; room: number }, p = o.position
+    const along = Math.cos(u.turn) * e[0] - Math.sin(u.turn) * e[2] // text direction against the screen's right
+    if (Math.abs(along) > 0.15) o.rotation.y = along < 0 ? u.turn + Math.PI : u.turn
+    const depth = -seen.copy(p).applyMatrix4(camera.matrixWorldInverse).z
+    if (depth < 1) { o.visible = false; continue }
+    const size = nameSize(camera.position, p, u.turn, metresPerPixel(depth, camera.fov, heightPx)), w = u.w * size
+    const up = (camera.position.y - p.y) / camera.position.distanceTo(p) // seen edge-on a name is only a white smear
+    const alpha = THREE.MathUtils.smoothstep(up, 0.24, 0.4) * (1 - THREE.MathUtils.smoothstep(w / (2 * u.room || 1), 0.9, 1.05))
+    const flat: Flat = { x: p.x, y: -p.z, turn: u.turn, w, h: u.h * size }
+    o.visible = alpha > 0.02 && !taken.some(q => overlaps(q, flat))
+    if (!o.visible) continue
+    taken.push(flat)
+    o.scale.setScalar(size)
+    ;((o as THREE.Mesh).material as THREE.Material).opacity = alpha
+  }
 }
 
 let pinTex: THREE.CanvasTexture | null = null

@@ -100,7 +100,7 @@ describe('finance', () => {
     const f = buildFinance(simulate(prop, [], A), A)
     expect(f.npv).toBe(0); expect(f.paybackYear).toBeNull(); expect(f.rows).toHaveLength(31)
   })
-  it('calibration: 15-yr live oak 3 m west of a 16×12 m house ≈ Donovan & Butry (2009) 1.7 kWh per m² west canopy', () => {
+  it('calibration: 15-yr live oak 4 m west of a 16×12 m house ≈ Donovan & Butry (2009) 1.7 kWh per m² west canopy', () => {
     const p2: Property = { origin: AUSTIN, building: [{ x: -8, y: -6 }, { x: 8, y: -6 }, { x: 8, y: 6 }, { x: -8, y: 6 }] }
     const oak = getSpecies('live-oak')!
     const d = treeDims(oak, 15)

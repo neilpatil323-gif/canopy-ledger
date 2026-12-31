@@ -1,7 +1,8 @@
 import type { Building, MappedTree, Road } from './api'
 import type { LatLng, XY } from './geo'
 import { loadMosaic } from './imagery'
-import { detectTrees, estimateHeightM, type DetectedTree } from './trees'
+import { runInWorker } from './photoWorker'
+import { estimateHeightM, findTrees, type DetectedTree, type TreeJob } from './trees'
 
 /**
  * Trees already on and around the property: detected from the aerial photo (see trees.ts), plus any tree OpenStreetMap
@@ -9,11 +10,8 @@ import { detectTrees, estimateHeightM, type DetectedTree } from './trees'
  */
 export async function detectExistingTrees(origin: LatLng, buildings: Building[], mapped: MappedTree[], roads: Road[] = [], center?: XY): Promise<DetectedTree[]> {
   const m = await loadMosaic(origin)
-  const ctx = m.canvas.getContext('2d', { willReadFrequently: true })!
-  const img = ctx.getImageData(0, 0, m.canvas.width, m.canvas.height)
-  const found = detectTrees({ data: img.data, width: img.width, height: img.height }, {
-    mpp: m.mpp, toXY: m.toXY, toPx: m.toPx, exclude: buildings.map(b => b.polygon), radiusM: 190, roads, center,
-  })
+  const job: TreeJob = { exclude: buildings.map(b => b.polygon), radiusM: 190, roads, center }
+  const found = await runInWorker(m, { kind: 'trees', input: job }, true).catch(() => findTrees(m, job))
   const out = [...found]
   for (const t of mapped) {
     const crown = t.crownM ?? 5

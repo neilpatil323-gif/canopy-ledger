@@ -7,10 +7,40 @@
     <meta name="description" content="Search your address, see your house and lot in 3D, plant trees, and watch the shade and the 30-year financial return." />
     <meta name="theme-color" content="#0f6b3a" />
     <title>Canopy Ledger · Tree value calculator</title>
+    <!-- the two fonts of the first screen (the same files as in main.tsx), so the text does not change its look a moment later -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource-variable/fraunces/files/fraunces-latin-wght-normal.woff2" />
+    <script>
+      // the page's own code did not arrive: say so instead of "Loading" for ever
+      addEventListener('error', function (e) {
+        var p = document.getElementById('loading')
+        if (p && e.target.tagName === 'SCRIPT') p.textContent = 'The page could not be loaded. Check your connection and reload.'
+      }, true)
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- shown until the code has loaded, then replaced: the frame of the page in src/App.tsx, with the same measures -->
+      <div class="flex min-h-screen flex-col bg-stone-100 text-stone-900 lg:h-screen lg:overflow-hidden">
+        <header class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b border-stone-200 bg-white px-4 py-3 sm:px-5">
+          <div class="flex items-center gap-2.5">
+            <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="11" r="9" fill="#2f7d3b" /><rect x="12" y="15" width="2" height="9" rx="1" fill="#5a4632" /><path d="M4 24h18" stroke="#c9c2b6" stroke-width="2" stroke-linecap="round" /></svg>
+            <div>
+              <h1 class="font-display text-[1.1875rem] font-semibold leading-tight tracking-tight">Canopy Ledger</h1>
+              <div class="text-xs leading-tight text-stone-600">What a tree is worth to your home, year by year</div>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-1 text-sm font-medium text-stone-600" aria-hidden="true"><span class="px-2.5 py-1.5 sm:px-3">Results</span><span class="px-2.5 py-1.5 sm:px-3">Compare<span class="hidden lg:inline"> species</span></span><span class="px-2.5 py-1.5 sm:px-3">Sources<span class="hidden lg:inline"> &amp; method</span></span></div>
+        </header>
+        <div class="flex flex-1 lg:min-h-0">
+          <div class="hidden w-[22.5rem] shrink-0 border-r border-stone-200 bg-white lg:block"></div>
+          <main class="min-w-0 flex-1 p-4">
+            <p id="loading" class="flex h-[62svh] items-center justify-center rounded-2xl border border-stone-200/80 bg-white px-8 text-center text-sm text-stone-600 shadow-card" role="status">Loading the house and its lot…</p>
+            <noscript><p class="mt-4 text-center text-sm">Canopy Ledger needs JavaScript. Please turn it on and reload.</p></noscript>
+          </main>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

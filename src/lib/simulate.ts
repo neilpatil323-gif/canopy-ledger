@@ -2,7 +2,7 @@ import { getSpecies, type Species, type TreeSize } from '../data/species'
 import { type Assumptions, CROWN_OPACITY_LEAF_OFF, CROWN_OPACITY_LEAF_ON } from './assumptions'
 import { clipToConvex, distToLine, pointInPolygon, samplePolygon, type LatLng, type XY } from './geo'
 import { ageAt, treeDims, type TreeDims } from './growth'
-import { shadedFraction, treeShadow } from './shade'
+import { shadedFraction, shadowMayReach, treeShadow } from './shade'
 import { shadowVector, sunPosition } from './solar'
 
 export type PlacedTree = { id: string; speciesId: string; x: number; y: number; /** nursery size; medium when not set */ size?: TreeSize }
@@ -45,24 +45,121 @@ function sunSamples(origin: LatLng): SunSample[] {
 
 export const GAL_PER_M3 = 264.172
 
-export function lifespanFor(sp: Species, a: Assumptions): number {
+/** The inputs that set how big the trees get; all the shadows depend on. */
+export type GrowthInputs = Pick<Assumptions, 'growthMultiplier' | 'lifespanOverride'>
+export type ShadeInputs = GrowthInputs & Pick<Assumptions, 'analysisYears'>
+
+export function lifespanFor(sp: Species, a: Pick<Assumptions, 'lifespanOverride'>): number {
   return a.lifespanOverride > 0 ? a.lifespanOverride : sp.lifespanYears
+}
+
+/** Weighted fraction of the footprint shaded in each analysis year (0–1): summer afternoons and winter days. */
+export type ShadeIndex = { cool: number[]; heat: number[] }
+/** The whole plan, and the plan without each of its (known-species) trees in turn. */
+export type PlanShade = ShadeIndex & { without: ShadeIndex[] }
+
+/** The house as the shade sums see it, plus the roof points each tree shades at each age: a bit per point, so plans are cheap to combine. */
+type Shaded = { key: string; samples: XY[]; suns: SunSample[]; words: number; trees: Map<string, Map<number, Uint32Array>> }
+let shaded: Shaded | null = null // the last house only
+const KEEP_TREES = 200
+
+function shadedHouse(property: Property): Shaded {
+  const key = JSON.stringify([property.origin, property.building])
+  if (shaded?.key !== key) {
+    const samples = samplePolygon(property.building, 160)
+    shaded = { key, samples, suns: samples.length ? sunSamples(property.origin) : [], words: Math.ceil(samples.length / 32), trees: new Map() }
+  }
+  return shaded
+}
+
+function agesOf(h: Shaded, t: PlacedTree, growth: number): Map<number, Uint32Array> {
+  const key = `${t.speciesId} ${t.size ?? 'medium'} ${t.x} ${t.y} ${growth}`, ages = h.trees.get(key) ?? new Map<number, Uint32Array>()
+  h.trees.delete(key); h.trees.set(key, ages) // most recently used last
+  if (h.trees.size > KEEP_TREES) h.trees.delete(h.trees.keys().next().value!)
+  return ages
+}
+
+/** One tree at one size: bit i of word k of each sun = that sun's shadow covers sample i. */
+function shadeMask({ samples, suns, words }: Shaded, t: XY, d: TreeDims): Uint32Array {
+  const mask = new Uint32Array(suns.length * words)
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+  for (const p of samples) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y) }
+  suns.forEach(({ vec }, s) => {
+    if (!shadowMayReach({ x: t.x, y: t.y, ...d }, vec, x0, x1, y0, y1)) return
+    const poly = treeShadow({ x: t.x, y: t.y, ...d }, vec)
+    let left = Infinity, right = -Infinity
+    for (const p of poly) { left = Math.min(left, p.x); right = Math.max(right, p.x) }
+    for (let i = 0; i < samples.length; i++) {
+      const p = samples[i]
+      if (p.x >= left && p.x <= right && pointInPolygon(p, poly)) mask[s * words + (i >> 5)] |= 1 << (i & 31)
+    }
+  })
+  return mask
+}
+
+const bits = (v: number) => { // how many bits are set
+  v -= (v >>> 1) & 0x55555555
+  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333)
+  return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24
+}
+
+/** The shade part of the simulation. Overlapping crowns are not double counted: a point takes the denser one (leaves on before leaves off). */
+export function planShade(property: Property, trees: PlacedTree[], a: ShadeInputs): PlanShade {
+  const h = shadedHouse(property), { suns, words } = h, n = h.samples.length || 1
+  const valid = trees.flatMap(t => { const sp = getSpecies(t.speciesId); return sp ? [{ t, bare: sp.leaf === 'deciduous', sp, life: lifespanFor(sp, a), ages: agesOf(h, t, a.growthMultiplier) }] : [] })
+  const sumW = (winter: boolean) => suns.filter(s => s.winter === winter).reduce((s, x) => s + x.w, 0) || 1
+  const wSummer = sumW(false), wWinter = sumW(true), horizon = Math.max(0, Math.round(a.analysisYears)), T = valid.length
+  const out: PlanShade = { cool: [0], heat: [0], without: valid.map(() => ({ cool: [0], heat: [0] })) }
+  const thin = valid.map(v => v.bare), dOn = new Int32Array(T), dOff = new Int32Array(T) // change in points under leaves / bare branches when a tree is left out
+  for (let year = 1; year <= horizon; year++) {
+    const masks = valid.map(({ t, sp, life, ages }) => {
+      const age = ageAt(year, life)
+      let m = ages.get(age)
+      if (!m) { m = shadeMask(h, t, treeDims(sp, age, a.growthMultiplier, t.size)); ages.set(age, m) }
+      return m
+    })
+    const cool = new Float64Array(T + 1), heat = new Float64Array(T + 1) // last = the whole plan
+    for (let s = 0; s < suns.length; s++) {
+      const { w, winter } = suns[s], sum = winter ? heat : cool
+      let on = 0, off = 0
+      dOn.fill(0); dOff.fill(0)
+      for (let k = s * words; k < (s + 1) * words; k++) {
+        let on1 = 0, on2 = 0, off1 = 0, off2 = 0 // points under at least one / two trees
+        for (let i = 0; i < T; i++) {
+          const m = masks[i][k]
+          if (winter && thin[i]) { off2 |= off1 & m; off1 |= m } else { on2 |= on1 & m; on1 |= m }
+        }
+        if (!(on1 | off1)) continue
+        const nOn = bits(on1), nOff = bits(off1 & ~on1)
+        on += nOn; off += nOff
+        for (let i = 0; i < T; i++) {
+          const m = masks[i][k]
+          if (!m) continue
+          if (winter && thin[i]) dOff[i] += bits((off2 | (off1 & ~m)) & ~on1) - nOff
+          else { const rest = on2 | (on1 & ~m); dOn[i] += bits(rest) - nOn; dOff[i] += bits(off1 & ~rest) - nOff }
+        }
+      }
+      const f = (nOn: number, nOff: number) => ((nOn * CROWN_OPACITY_LEAF_ON + nOff * CROWN_OPACITY_LEAF_OFF) / n) * w
+      for (let i = 0; i < T; i++) sum[i] += f(on + dOn[i], off + dOff[i])
+      sum[T] += f(on, off)
+    }
+    out.cool.push(cool[T] / wSummer); out.heat.push(heat[T] / wWinter)
+    out.without.forEach((o, i) => { o.cool.push(cool[i] / wSummer); o.heat.push(heat[i] / wWinter) })
+  }
+  return out
 }
 
 export type Simulation = { years: YearResult[]; warnings: string[]; validTrees: PlacedTree[] }
 
-export function simulate(property: Property, trees: PlacedTree[], a: Assumptions): Simulation {
+/** `shade` = what planShade gave for the same plan, when it is already known. */
+export function simulate(property: Property, trees: PlacedTree[], a: Assumptions, shade: ShadeIndex = planShade(property, trees, a)): Simulation {
   const warnings: string[] = []
   const valid = trees.filter(t => {
     if (!getSpecies(t.speciesId)) { warnings.push(`Unknown species "${t.speciesId}" — tree ignored.`); return false }
     return true
   })
-  const samples = samplePolygon(property.building, 160)
-  if (property.building.length >= 3 && !samples.length) warnings.push('Building outline is too small or invalid — shade savings set to zero.')
+  if (property.building.length >= 3 && !samplePolygon(property.building, 160).length) warnings.push('Building outline is too small or invalid — shade savings set to zero.')
   if (property.building.length < 3) warnings.push('No building outline — shade savings cannot be estimated.')
-  const suns = samples.length ? sunSamples(property.origin) : []
-  const sumW = (winter: boolean) => suns.filter(s => s.winter === winter).reduce((s, x) => s + x.w, 0) || 1
-  const wSummer = sumW(false), wWinter = sumW(true)
   const years: YearResult[] = []
   const horizon = Math.max(0, Math.round(a.analysisYears))
 
@@ -75,24 +172,13 @@ export function simulate(property: Property, trees: PlacedTree[], a: Assumptions
       const age = ageAt(year, life)
       return { sp, t, age, ...treeDims(sp, age, a.growthMultiplier, t.size) }
     })
-    let cool = 0, heat = 0
-    if (year > 0 && dims.length) {
-      for (const s of suns) {
-        const shadows = dims.map(d => ({
-          poly: treeShadow({ x: d.t.x, y: d.t.y, heightM: d.heightM, canopyM: d.canopyM }, s.vec),
-          opacity: s.winter && d.sp.leaf === 'deciduous' ? CROWN_OPACITY_LEAF_OFF : CROWN_OPACITY_LEAF_ON,
-        }))
-        const f = shadedFraction(samples, shadows)
-        if (s.winter) heat += f * s.w; else cool += f * s.w
-      }
-    }
     const canopyAreaM2 = dims.reduce((s, d) => s + Math.PI * (d.canopyM / 2) ** 2, 0)
     const rainM = a.annualRainfallMM / 1000
     years.push({
       year,
       trees: dims.map(d => ({ id: d.t.id, age: d.age, heightM: d.heightM, canopyM: d.canopyM })),
-      coolingShadeIndex: cool / wSummer,
-      heatingShadeIndex: heat / wWinter,
+      coolingShadeIndex: shade.cool[year],
+      heatingShadeIndex: shade.heat[year],
       canopyAreaM2,
       co2Kg: year > 0 ? canopyAreaM2 * a.co2PerM2CanopyKg : 0,
       stormwaterGal: year > 0 ? dims.reduce((s, d) => s + Math.PI * (d.canopyM / 2) ** 2 * rainM * d.sp.interceptionFrac, 0) * GAL_PER_M3 : 0,
@@ -102,11 +188,17 @@ export function simulate(property: Property, trees: PlacedTree[], a: Assumptions
   return { years, warnings, validTrees: valid }
 }
 
+/** The plan with its i-th valid tree left out, for its bills and costs only (yearly tree sizes, canopy and CO₂ stay those of the whole plan). */
+export function withoutTree(sim: Simulation, shade: PlanShade, i: number): Simulation {
+  const { cool, heat } = shade.without[i]
+  return { ...sim, years: sim.years.map((y, t) => ({ ...y, coolingShadeIndex: cool[t], heatingShadeIndex: heat[t] })), validTrees: sim.validTrees.filter((_, j) => j !== i) }
+}
+
 /**
  * Shadows for a single display moment (map rendering). `poly` is the shadow on the ground, `roofPoly` the part that falls on
  * the roof (taken `roofM` above the ground, clipped to the outline); `roofShaded` is the share of direct sun blocked there.
  */
-export function shadowsAt(property: Property, trees: PlacedTree[], a: Assumptions, year: number, month: number, day: number, hour: number, roofM = 0) {
+export function shadowsAt(property: Property, trees: PlacedTree[], a: GrowthInputs, year: number, month: number, day: number, hour: number, roofM = 0) {
   const sun = sunPosition(property.origin.lat, property.origin.lng, month, day, hour)
   const vec = shadowVector(sun)
   const leafOff = month === 12 || month <= 2
@@ -129,6 +221,8 @@ export function shadowsAt(property: Property, trees: PlacedTree[], a: Assumption
 }
 
 export type Spot = XY & { /** modelled net energy saved per year at the sizing age, after winter shading (kWh) */ netKWh: number }
+/** The inputs the spot search depends on (no prices). */
+export type SpotInputs = GrowthInputs & Pick<Assumptions, 'baseCoolingKWh' | 'maxCoolingReduction' | 'baseHeatingKWh' | 'maxHeatingPenalty'>
 const SPOT_AGE = 20 // trees are compared at this age: large enough to shade, inside the usual 30-year window
 const SPOT_WALL_M = 4.5 // usual clearance from the wall (about 15 ft)
 const SPOT_TREE_M = 6 // least spacing from other trees the user has planted (more for wide crowns, so they only just touch)
@@ -138,7 +232,7 @@ const SPOT_TREE_M = 6 // least spacing from other trees the user has planted (mo
  * net energy saving (summer shade not already given by the planted trees, minus extra winter heating), using the same
  * sun samples, shadows and energy assumptions as the simulation. Returns null when no allowed point adds any saving.
  */
-export function bestSpot(property: Property, trees: PlacedTree[], speciesId: string, a: Assumptions, allowed: (p: XY) => boolean = () => true, wallM = SPOT_WALL_M, size: TreeSize = 'medium'): Spot | null {
+export function bestSpot(property: Property, trees: PlacedTree[], speciesId: string, a: SpotInputs, allowed: (p: XY) => boolean = () => true, wallM = SPOT_WALL_M, size: TreeSize = 'medium'): Spot | null {
   const sp = getSpecies(speciesId), b = property.building
   if (!sp || b.length < 3) return null
   const samples = samplePolygon(b, 80), suns = sunSamples(property.origin)
@@ -162,6 +256,7 @@ export function bestSpot(property: Property, trees: PlacedTree[], speciesId: str
     return { poly, gain, k: sun.winter ? -kHeat * sun.w : kCool * sun.w, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }
   })
   const xs = b.map(p => p.x), ys = b.map(p => p.y), R = 15
+  const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys)
   let best: Spot | null = null
   for (let x = Math.min(...xs) - R; x <= Math.max(...xs) + R; x += 1.5) {
     for (let y = Math.min(...ys) - R; y <= Math.max(...ys) + R; y += 1.5) {
@@ -170,6 +265,8 @@ export function bestSpot(property: Property, trees: PlacedTree[], speciesId: str
       if (others.some(o => Math.hypot(o.t.x - x, o.t.y - y) < Math.max(SPOT_TREE_M, 0.48 * (o.d.canopyM + dims.canopyM))) || !allowed(c)) continue
       let v = 0
       for (const s of cases) {
+        if (kHeat >= 0 && s.k <= 0 && v <= (best?.netKWh ?? 1)) break // the winter suns come last and only take away
+        if (bx1 - x < s.x0 || bx0 - x > s.x1 || by1 - y < s.y0 || by0 - y > s.y1) continue // misses the whole house
         for (let i = 0; i < samples.length; i++) {
           if (!s.gain[i]) continue
           const qx = samples[i].x - x, qy = samples[i].y - y

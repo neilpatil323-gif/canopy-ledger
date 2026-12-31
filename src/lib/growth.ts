@@ -28,8 +28,9 @@ export function treeDims(sp: Species, age: number, growthMultiplier = 1, size: T
   }
 }
 
-/** Age of the tree in a slot at analysis year t, given replacement at end of lifespan. */
+/** Age of the tree in a slot at analysis year t, given replacement at end of lifespan (whole years, as the replacement cost is counted). */
 export function ageAt(year: number, lifespan: number): number {
-  if (!(lifespan > 0) || year < lifespan) return year
-  return year % lifespan
+  const life = Math.round(lifespan)
+  if (!(life > 0) || year < life) return year
+  return year % life
 }

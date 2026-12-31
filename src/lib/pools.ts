@@ -71,6 +71,7 @@ export function detectPools(m: Mosaic, buildings: { polygon: XY[] }[], radiusM =
     if (area < 7 || area > 250) continue
     let x0 = W, y0 = H, x1 = 0, y1 = 0
     for (const i of comp) { const x = i % W, y = (i - x) / W; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+    if (m.gaps.some(g => x1 + 1 >= g.x0 && x0 - 1 < g.x1 && y1 + 1 >= g.y0 && y0 - 1 < g.y1)) continue // cut off where the photo did not load
     const bbox = (x1 - x0 + 1) * (y1 - y0 + 1) * pxArea
     if (area / bbox < 0.3) continue // streaks and fragments, not a pool
     const w = (x1 - x0 + 1) * m.mpp, h = (y1 - y0 + 1) * m.mpp

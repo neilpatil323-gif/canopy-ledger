@@ -1,13 +1,8 @@
 # TODO
-## Critical
-- [ ] Browser-test click-to-plant, drag, address search, outline editing, console errors
-- [ ] Verify property-value evidence; decide how the pitch handles negative energy-only NPV
-- [ ] Source-check 4 species + costs + CO₂/stormwater coefficients
-- [ ] Read Esri World Imagery terms (or switch imagery); check Overpass fair use
-- [ ] Mobile layout check; deploy (Vercel); confirm hackathon rules/judging criteria
-## Important
-- [ ] Wall/window shading (west wall) beyond roof footprint
-- [ ] README, demo script, project description
-- [ ] Texas electricity price & cooling use from EIA
-## Optional
-- [ ] Microsoft building footprints fallback; Google Maps optional layer; export/print report
+- [ ] Read the Esri World Imagery terms (or switch imagery); check Overpass fair use
+- [ ] Put the site online and add the link to the README
+- [ ] Try it on real phones, Safari and Firefox
+- [ ] Source-check the species figures, costs, CO₂ and stormwater coefficients still marked as assumptions
+- [ ] Verify property-value evidence before adding it as an option
+- [ ] Cooling, heating and rainfall values for states other than Texas
+- [ ] Wall and window shading (west wall) beyond the roof footprint

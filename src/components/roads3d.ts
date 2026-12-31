@@ -20,7 +20,7 @@ const FILLET = 4 // corner radius where two streets meet (m)
 export const ROAD_Y = -0.18
 const CURB_TOP = 0.05, CURB_W = 0.45
 
-export type RoadField = { d: Float32Array; medians: { pts: XY[]; w: number }[] }
+export type RoadField = { d: Float32Array; medians: { pts: XY[]; w: number }[]; /** the road edges, once a curb was drawn */ edge?: [XY, XY][] }
 
 const nodeAt = (i: number) => (i - (N - 1) / 2) * CELL
 const indexOf = (m: number) => m / CELL + (N - 1) / 2
@@ -82,16 +82,35 @@ function junctions(segs: { a: XY; b: XY; w: number }[]): { p: XY; r: number }[] 
   return out
 }
 
-export function roadField(roads: { points: XY[]; widthM: number; disc?: boolean }[], trees: XY[] = []): RoadField {
+type RoadLine = { points: XY[]; widthM: number; disc?: boolean }
+const bare = new WeakMap<RoadLine[], Float32Array>()
+
+export function roadField(roads: RoadLine[], trees: XY[] = []): RoadField {
+  let d = bare.get(roads) // the trees arrive after the roads, and only medians depend on them
+  if (!d) bare.set(roads, d = bareField(roads))
+  // Planted medians are islands of lawn in the road, so they get a curb of their own.
+  const medians = findMedians(roads.filter(r => !r.disc).map(r => ({ pts: densify(r.points, 4), w: r.widthM })), trees)
+  if (medians.length) d = d.slice()
+  for (const m of medians) {
+    const island = new Map<number, number>()
+    along(m.pts, m.w / 2 + FAR, (k, dist) => { island.set(k, Math.max(island.get(k) ?? -Infinity, m.w / 2 - dist)) })
+    for (const [k, v] of island) if (v > d[k]) d[k] = v
+  }
+  return { d, medians }
+}
+
+const along = (pts: XY[], reach: number, put: (k: number, dist: number) => void) => {
+  const q = densify(pts, 12) // short pieces keep each one's bounding box small
+  for (let i = 0; i + 1 < q.length; i++) nearSegment(q[i], q[i + 1], reach, put)
+}
+
+/** The grid without medians. */
+function bareField(roads: RoadLine[]): Float32Array {
   const d = new Float32Array(N * N).fill(FAR)
   const segs: { a: XY; b: XY; w: number }[] = []
   for (const r of roads) for (let i = 0; i + 1 < r.points.length; i++) {
     const a = r.points[i], b = r.points[i + 1]
     if (Math.hypot(b.x - a.x, b.y - a.y) > 0.01) segs.push({ a, b, w: r.widthM })
-  }
-  const along = (pts: XY[], reach: number, put: (k: number, dist: number) => void) => {
-    const q = densify(pts, 12) // short pieces keep each one's bounding box small
-    for (let i = 0; i + 1 < q.length; i++) nearSegment(q[i], q[i + 1], reach, put)
   }
   for (const s of segs) along([s.a, s.b], s.w / 2 + FAR, (k, dist) => { if (dist - s.w / 2 < d[k]) d[k] = dist - s.w / 2 })
 
@@ -107,15 +126,7 @@ export function roadField(roads: { points: XY[]; widthM: number; disc?: boolean 
     for (const [a, b] of contour(d, FILLET, wide)) nearSegment(a, b, FILLET + 2, (k, dist) => { if (dist < toFree[k]) toFree[k] = dist })
     for (let k = 0; k < d.length; k++) if (weight[k] && d[k] < FILLET) d[k] += (Math.min(d[k], FILLET - toFree[k]) - d[k]) * weight[k]
   }
-
-  // Planted medians are islands of lawn in the road, so they get a curb of their own.
-  const medians = findMedians(roads.filter(r => !r.disc).map(r => ({ pts: densify(r.points, 4), w: r.widthM })), trees)
-  for (const m of medians) {
-    const island = new Map<number, number>()
-    along(m.pts, m.w / 2 + FAR, (k, dist) => { island.set(k, Math.max(island.get(k) ?? -Infinity, m.w / 2 - dist)) })
-    for (const [k, v] of island) if (v > d[k]) d[k] = v
-  }
-  return { d, medians }
+  return d
 }
 
 /** Metres to the nearest road edge at a point (negative on the road), read from the grid. */
@@ -199,7 +210,7 @@ diffuseColor.rgb *= 1.0 - 0.26 * roadSun.z * smoothstep(-rw, rw, rs);`, 'asphalt
     const x = fieldAt(f, p.x + h, p.y) - fieldAt(f, p.x - h, p.y), y = fieldAt(f, p.x, p.y + h) - fieldAt(f, p.x, p.y - h), l = Math.hypot(x, y) || 1
     return { x: x / l, y: y / l }
   }
-  for (const [p, q] of contour(f.d, 0)) {
+  for (const [p, q] of (f.edge ??= contour(f.d, 0))) {
     const np = outward(p), nq = outward(q)
     const wp = v3(-np.x, -np.y), wq = v3(-nq.x, -nq.y)
     const hp = CURB_TOP - 0.1 * dip(p), hq = CURB_TOP - 0.1 * dip(q)

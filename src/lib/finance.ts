@@ -1,5 +1,5 @@
 import { getSpecies } from '../data/species'
-import type { Assumptions } from './assumptions'
+import { safeAssumptions, type Assumptions } from './assumptions'
 import type { Simulation } from './simulate'
 import { plantingPrice } from './pricing'
 import { lifespanFor } from './simulate'
@@ -52,7 +52,8 @@ export type FinanceSummary = {
   carbonSocietalValue: number
 }
 
-export function buildFinance(sim: Simulation, a: Assumptions): FinanceSummary {
+export function buildFinance(sim: Simulation, assumptions: Assumptions): FinanceSummary {
+  const a = safeAssumptions(assumptions)
   const trees = sim.validTrees.flatMap(t => { const sp = getSpecies(t.speciesId); return sp ? [{ sp, price: plantingPrice(sp, t.size, a).total }] : [] })
   const plantCost = trees.reduce((s, t) => s + t.price, 0)
   const maintBase = trees.reduce((s, { sp }) => s + a.maintenancePerTreeYear * sp.maintenanceFactor, 0)

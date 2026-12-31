@@ -19,6 +19,7 @@ function fakePhoto(centreY: number, widthM: number): Mosaic {
   const canvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data }) }) } as unknown as HTMLCanvasElement
   return {
     canvas, tl: { x: -W * mpp / 2, y: H * mpp / 2 }, br: { x: W * mpp / 2, y: -H * mpp / 2 }, mpp,
+    missing: 0, gaps: [],
     toXY: (px, py) => ({ x: (px - W / 2) * mpp, y: (H / 2 - py) * mpp }),
     toPx: p => ({ x: p.x / mpp + W / 2, y: H / 2 - p.y / mpp }),
   }

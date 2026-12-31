@@ -29,8 +29,8 @@ export function principal(poly: XY[]) {
   return { c, u, v: w, halfU, halfV }
 }
 
-/** edge = gradient magnitude; edgeMax = the strongest gradient within one pixel (precomputed so scoring stays fast) */
-type Gray = { w: number; h: number; lum: Float32Array; edge: Float32Array; edgeMax: Float32Array }
+/** edgeMax = the strongest gradient within one pixel (precomputed so scoring stays fast) */
+type Gray = { w: number; h: number; lum: Float32Array; edgeMax: Float32Array }
 const cache = new WeakMap<Mosaic, Gray>()
 
 function gray(m: Mosaic): Gray {
@@ -58,7 +58,7 @@ function gray(m: Mosaic): Gray {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) best = Math.max(best, edge[(y + dy) * w + x + dx])
     edgeMax[y * w + x] = best
   }
-  g = { w, h, lum, edge, edgeMax }
+  g = { w, h, lum, edgeMax }
   cache.set(m, g)
   return g
 }
